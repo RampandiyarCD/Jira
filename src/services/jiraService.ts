@@ -133,16 +133,14 @@ export async function searchIssues(
       return res.data
     } catch (err: unknown) {
       const status = err instanceof JiraApiError ? err.status : (err as { response?: { status?: number } }).response?.status
-      // If 403/410/400, try fallback to GET /rest/api/2/search
+      // If 403/410/400, try fallback to POST /rest/api/3/search
       if (status === 403 || status === 410 || status === 400) {
-        const res = await client.get('/rest/api/2/search', {
-          params: {
-            jql,
-            startAt,
-            maxResults,
-            fields: ISSUE_FIELDS,
-            expand: includeChangelog ? 'changelog' : '',
-          },
+        const res = await client.post('/rest/api/3/search', {
+          jql,
+          startAt,
+          maxResults,
+          fields: ISSUE_FIELDS.split(','),
+          expand: includeChangelog ? ['changelog'] : [],
         })
         return res.data
       }
@@ -313,4 +311,54 @@ export function filterBoardIssuesByEpicKey<T extends { epicKey: string | null; p
     }
   }
   return result
+}
+
+/**
+ * Fetches linked and related test issues for a Story.
+ * Returns test tickets that are linked to or related to the given story key.
+ */
+export async function getLinkedTestIssuesForStory(storyKey: string): Promise<RawIssue[]> {
+  const client = getJiraClient()
+  
+  // First, get the issue with its links
+  const issueRes = await client.get(`/rest/api/3/issue/${storyKey}`, {
+    params: { fields: 'issuelinks,subtasks' },
+  })
+  const fields = (issueRes.data as { fields: Record<string, unknown> }).fields
+  const links = (fields.issuelinks as RawIssueLink[]) ?? []
+  
+  // Extract linked issue keys
+  const linkedKeys: string[] = []
+  for (const link of links) {
+    if (link.inwardIssue) {
+      linkedKeys.push((link.inwardIssue as { key: string }).key)
+    }
+    if (link.outwardIssue) {
+      linkedKeys.push((link.outwardIssue as { key: string }).key)
+    }
+  }
+  
+  // Also check for subtasks
+  const subtasks = (fields.subtasks as Array<{ key: string }>) ?? []
+  for (const subtask of subtasks) {
+    linkedKeys.push(subtask.key)
+  }
+  
+  if (linkedKeys.length === 0) {
+    return []
+  }
+  
+  // Fetch all linked issues and filter for test types
+  const jql = `issuekey in (${linkedKeys.map(k => `"${k}"`).join(',')}) ORDER BY created ASC`
+  const allLinkedIssues = await searchIssues(jql, false)
+  
+  // Filter for test type issues
+  const TEST_TYPES = new Set(['test', 'qa', 'quality', 'testing', 'qc', 'test case'])
+  const testIssues = allLinkedIssues.filter(issue => {
+    const issueType = ((issue.fields.issuetype as Record<string, unknown>)?.name as string ?? '').toLowerCase()
+    const t = issueType.trim()
+    return TEST_TYPES.has(t) || t.includes('test') || t.includes('qa')
+  })
+  
+  return testIssues
 }

@@ -31,16 +31,38 @@ export function TeamPage() {
     points: m.totalPoints,
   }))
 
+  const MemberCellRenderer = (p: ICellRendererParams) => {
+    const name = p.value as string
+    return (
+      <div className="flex items-center gap-2">
+        <div className="w-6 h-6 rounded-full bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-700">
+          {name.charAt(0)}
+        </div>
+        <span>{name}</span>
+      </div>
+    )
+  }
+
+  const UtilizationCellRenderer = (p: ICellRendererParams) => {
+    const pct = Math.round((p.value ?? 0) * 100)
+    const color = pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-orange-400' : 'bg-blue-500'
+    return (
+      <div className="flex items-center gap-1">
+        <div className="w-16 bg-gray-100 rounded-full h-1.5">
+          <div className={`h-1.5 rounded-full ${color}`} style={{ width: `${pct}%` }} />
+        </div>
+        <span className="text-xs">{pct}%</span>
+      </div>
+    )
+  }
+
   const teamColDefs = useMemo<ColDef[]>(() => [
     {
       field: 'user.displayName',
       headerName: 'Member',
       flex: 1,
       minWidth: 140,
-      cellRenderer: (p: ICellRendererParams) => {
-        const name = p.value as string
-        return `<div class="flex items-center gap-2"><div class="w-6 h-6 rounded-full bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-700">${name.charAt(0)}</div><span>${name}</span></div>`
-      },
+      cellRenderer: MemberCellRenderer,
     },
     { field: 'assignedIssues', headerName: 'Assigned', width: 110, type: 'numericColumn' },
     { field: 'completedIssues', headerName: 'Done', width: 90, type: 'numericColumn' },
@@ -50,11 +72,7 @@ export function TeamPage() {
       field: 'utilization',
       headerName: 'Utilization',
       width: 130,
-      cellRenderer: (p: ICellRendererParams) => {
-        const pct = Math.round((p.value ?? 0) * 100)
-        const color = pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-orange-400' : 'bg-blue-500'
-        return `<div class="flex items-center gap-1"><div class="w-16 bg-gray-100 rounded-full h-1.5"><div class="h-1.5 rounded-full ${color}" style="width:${pct}%"></div></div><span class="text-xs">${pct}%</span></div>`
-      },
+      cellRenderer: UtilizationCellRenderer,
     },
     {
       field: 'avgCycleTimeHours',

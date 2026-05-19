@@ -18,10 +18,17 @@ export function SettingsPage() {
     selectedBoardId,
     openaiApiKey,
     isConnected,
+    zephyrAccessKey,
+    zephyrSecretKey,
+    zephyrAccountId,
+    zephyrBaseUrl,
+    zephyrProjectKey,
+    zephyrProductType,
     setCredentials,
     setProject,
     setBoard,
     setOpenAIKey,
+    setZephyrCredentials,
     setConnected,
   } = useSettingsStore()
 
@@ -29,6 +36,21 @@ export function SettingsPage() {
 
   const [form, setForm] = useState({ jiraBaseUrl, email, apiToken })
   const [openAIForm, setOpenAIForm] = useState(openaiApiKey)
+  const [zephyrForm, setZephyrForm] = useState<{
+    accessKey: string
+    secretKey: string
+    accountId: string
+    baseUrl: string
+    projectKey: string
+    productType: 'zephyr-scale' | 'zephyr-squad' | ''
+  }>({
+    accessKey: zephyrAccessKey,
+    secretKey: zephyrSecretKey,
+    accountId: zephyrAccountId,
+    baseUrl: zephyrBaseUrl || 'https://prod-api.zephyr4jiracloud.com/connect',
+    projectKey: zephyrProjectKey,
+    productType: zephyrProductType || '',
+  })
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null)
   const [projects, setProjects] = useState<Project[]>([])
@@ -218,6 +240,129 @@ export function SettingsPage() {
           </CardContent>
         </Card>
       )}
+
+      {/* Zephyr Configuration */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Zephyr Scale Configuration</CardTitle>
+          <CardDescription>
+            Optional: Configure Zephyr Scale integration for test execution reports
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="zephyrProductType">Zephyr Product Type</Label>
+            <Select
+              id="zephyrProductType"
+              value={zephyrForm.productType}
+              onChange={(e) => {
+                const productType = e.target.value as 'zephyr-scale' | 'zephyr-squad' | ''
+                let defaultBaseUrl = zephyrForm.baseUrl
+                
+                // Auto-set the correct default URL based on product type
+                if (productType === 'zephyr-scale') {
+                  defaultBaseUrl = 'https://api.zephyrscale.smartbear.com/v2'
+                } else if (productType === 'zephyr-squad') {
+                  defaultBaseUrl = 'https://prod-api.zephyr4jiracloud.com/connect'
+                }
+                
+                setZephyrForm({ ...zephyrForm, productType, baseUrl: defaultBaseUrl })
+              }}
+            >
+              <option value="">Select Zephyr product...</option>
+              <option value="zephyr-scale">Zephyr Scale (v2 API - Bearer Token)</option>
+              <option value="zephyr-squad">Zephyr Squad / Zephyr for Jira Cloud (v1 API - JWT)</option>
+            </Select>
+            <p className="text-xs text-gray-400">
+              <strong>How to check:</strong> Go to Jira → Apps → Zephyr. If you see "Zephyr Scale" in the title, select v2. 
+              If it says "Zephyr Squad" or "Zephyr for Jira", select v1.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="zephyrAccessKey">Access Key</Label>
+            <Input
+              id="zephyrAccessKey"
+              type="text"
+              placeholder="Your Zephyr access key"
+              value={zephyrForm.accessKey}
+              onChange={(e) => setZephyrForm({ ...zephyrForm, accessKey: e.target.value })}
+            />
+            <p className="text-xs text-gray-400">
+              Generate at Zephyr Scale &gt; API Access Tokens
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="zephyrSecretKey">Secret Key</Label>
+            <Input
+              id="zephyrSecretKey"
+              type="password"
+              placeholder="Your Zephyr secret key"
+              value={zephyrForm.secretKey}
+              onChange={(e) => setZephyrForm({ ...zephyrForm, secretKey: e.target.value })}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="zephyrAccountId">Account ID</Label>
+            <Input
+              id="zephyrAccountId"
+              type="text"
+              placeholder="Your Atlassian Account ID"
+              value={zephyrForm.accountId}
+              onChange={(e) => setZephyrForm({ ...zephyrForm, accountId: e.target.value })}
+            />
+            <p className="text-xs text-gray-400">
+              Found in your Atlassian profile URL or Zephyr API settings
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="zephyrBaseUrl">Base URL</Label>
+            <Input
+              id="zephyrBaseUrl"
+              type="text"
+              placeholder={zephyrForm.productType === 'zephyr-scale' 
+                ? 'https://api.zephyrscale.smartbear.com/v2' 
+                : 'https://prod-api.zephyr4jiracloud.com/connect'}
+              value={zephyrForm.baseUrl}
+              onChange={(e) => setZephyrForm({ ...zephyrForm, baseUrl: e.target.value })}
+            />
+            <p className="text-xs text-gray-400">
+              {zephyrForm.productType === 'zephyr-scale' 
+                ? 'Default: https://api.zephyrscale.smartbear.com/v2 (Zephyr Scale uses v2 API)' 
+                : 'Default: https://prod-api.zephyr4jiracloud.com/connect (Zephyr Squad uses v1 API with /connect)'}
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="zephyrProjectKey">Project Key (Optional)</Label>
+            <Input
+              id="zephyrProjectKey"
+              type="text"
+              placeholder="e.g., PROJ"
+              value={zephyrForm.projectKey}
+              onChange={(e) => setZephyrForm({ ...zephyrForm, projectKey: e.target.value })}
+            />
+          </div>
+
+          <Button
+            variant="secondary"
+            onClick={() => setZephyrCredentials(
+              zephyrForm.accessKey,
+              zephyrForm.secretKey,
+              zephyrForm.accountId,
+              zephyrForm.baseUrl,
+              zephyrForm.projectKey,
+              zephyrForm.productType
+            )}
+            disabled={!zephyrForm.accessKey || !zephyrForm.secretKey || !zephyrForm.accountId || !zephyrForm.productType}
+          >
+            Save Zephyr Configuration
+          </Button>
+        </CardContent>
+      </Card>
 
       {/* OpenAI */}
       <Card>

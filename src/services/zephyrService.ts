@@ -7,12 +7,21 @@ import type {
   ZephyrTestStats,
 } from '@/models'
 
-// ─── API base path ────────────────────────────────────────────────────────────
+// ─── API base paths ───────────────────────────────────────────────────────────
 
-const BASE = '/public/rest/api/1.0'
+const BASE_V1 = '/public/rest/api/1.0' // Zephyr Squad / Zephyr for Jira Cloud
+const BASE_V2 = '/testexecutions' // Zephyr Scale
+
+// ─── Helper to get product type ──────────────────────────────────────────────
+
+function getProductType(): 'zephyr-scale' | 'zephyr-squad' | '' {
+  const { zephyrProductType } = useSettingsStore.getState()
+  return zephyrProductType
+}
 
 // ─── Raw API response shapes ──────────────────────────────────────────────────
 
+// Zephyr Squad (v1) shapes
 interface ZFJStatus {
   id: number | string
   name: string
@@ -49,7 +58,6 @@ interface ZFJSearchResponse {
   searchObjectList: ZFJSearchResult[]
 }
 
-// Cycles response is an object keyed by cycle ID (not an array)
 interface ZFJCycleEntry {
   id?: number
   name: string
@@ -61,9 +69,37 @@ interface ZFJCycleEntry {
   status?: string
 }
 
+// Zephyr Scale (v2) shapes
+interface ZephyrScaleExecution {
+  id: string
+  key: string
+  testCaseKey?: string
+  testCaseName?: string
+  status?: {
+    name: string
+    color?: string
+  }
+  testCycleName?: string
+  actualEndDate?: string
+  executedBy?: {
+    accountId: string
+    name: string
+  }
+  comment?: string
+  jiraIssueKey?: string
+}
+
+interface ZephyrScaleResponse {
+  values: ZephyrScaleExecution[]
+  next?: string
+}
+
 // ─── Normalizers ──────────────────────────────────────────────────────────────
 
-function normalizeStatus(s: ZFJStatus): { id: string; name: string; color: string } {
+function normalizeStatus(s: ZFJStatus | undefined): { id: string; name: string; color: string } {
+  if (!s) {
+    return { id: '0', name: 'UNEXECUTED', color: '#9E9E9E' }
+  }
   return {
     id: String(s.id),
     name: s.name ?? 'UNEXECUTED',
@@ -89,12 +125,30 @@ function normalizeExecution(raw: ZFJExecution, issueKey: string): ZephyrTestExec
   }
 }
 
-// ─── ZQL Search ───────────────────────────────────────────────────────────────
+function normalizeScaleExecution(raw: ZephyrScaleExecution, issueKey: string): ZephyrTestExecution {
+  return {
+    id: raw.id,
+    key: raw.key,
+    testCaseKey: raw.testCaseKey ?? raw.key,
+    testCaseName: raw.testCaseName,
+    status: {
+      id: raw.status?.name ?? 'Not Executed',
+      name: raw.status?.name ?? 'Not Executed',
+      color: raw.status?.color ?? '#9E9E9E',
+    },
+    testCycleKey: '',
+    testCycleName: raw.testCycleName,
+    actualEndDate: raw.actualEndDate,
+    executedBy: raw.executedBy
+      ? { accountId: raw.executedBy.accountId, displayName: raw.executedBy.name }
+      : undefined,
+    issueKey: raw.jiraIssueKey ?? issueKey,
+    comment: raw.comment,
+  }
+}
 
-/**
- * Search executions using ZQL (Zephyr Query Language).
- * Example: issueKey = "PROJ-1"  or  issueKey IN ("PROJ-1","PROJ-2")
- */
+// ─── Zephyr Squad (v1) API calls ──────────────────────────────────────────────
+
 async function zqlSearch(
   zqlQuery: string,
   maxRecords = 100,
@@ -102,15 +156,12 @@ async function zqlSearch(
 ): Promise<ZFJSearchResult[]> {
   const client = getZephyrClient()
   const { zephyrAccountId } = useSettingsStore.getState()
-  const res = await client.get<ZFJSearchResponse>(`${BASE}/zql/search`, {
+  const res = await client.get<ZFJSearchResponse>(`${BASE_V1}/zql/search`, {
     params: { zqlQuery, maxRecords, offset, expand: 'executionStatus', accountId: zephyrAccountId },
   })
   return res.data?.searchObjectList ?? []
 }
 
-/**
- * Paginated ZQL search — fetches all pages up to the server limit.
- */
 async function zqlSearchAll(zqlQuery: string): Promise<ZFJSearchResult[]> {
   const client = getZephyrClient()
   const { zephyrAccountId } = useSettingsStore.getState()
@@ -119,7 +170,7 @@ async function zqlSearchAll(zqlQuery: string): Promise<ZFJSearchResult[]> {
   let offset = 0
 
   while (true) {
-    const res = await client.get<ZFJSearchResponse>(`${BASE}/zql/search`, {
+    const res = await client.get<ZFJSearchResponse>(`${BASE_V1}/zql/search`, {
       params: { zqlQuery, maxRecords, offset, expand: 'executionStatus', accountId: zephyrAccountId },
     })
     const page = res.data
@@ -131,11 +182,41 @@ async function zqlSearchAll(zqlQuery: string): Promise<ZFJSearchResult[]> {
   return results
 }
 
+// ─── Zephyr Scale (v2) API calls ──────────────────────────────────────────────
+
+async function getScaleExecutionsForIssue(issueKey: string): Promise<ZephyrScaleExecution[]> {
+  const client = getZephyrClient()
+  const results: ZephyrScaleExecution[] = []
+  let startAt = 0
+  const maxResults = 100
+
+  while (true) {
+    const res = await client.get<ZephyrScaleResponse>(BASE_V2, {
+      params: { jiraIssueKey: issueKey, maxResults, startAt },
+    })
+    const page = res.data
+    results.push(...(page.values ?? []))
+    
+    if (!page.next || (page.values ?? []).length === 0) break
+    startAt += maxResults
+  }
+
+  return results
+}
+
 // ─── Public service functions ─────────────────────────────────────────────────
 
 export async function getTestExecutionsForIssue(issueKey: string): Promise<ZephyrTestExecution[]> {
-  const results = await zqlSearchAll(`issueKey = "${issueKey}"`)
-  return results.map((r) => normalizeExecution(r.execution, issueKey))
+  const productType = getProductType()
+  
+  if (productType === 'zephyr-scale') {
+    const scaleExecutions = await getScaleExecutionsForIssue(issueKey)
+    return scaleExecutions.map((e) => normalizeScaleExecution(e, issueKey))
+  } else {
+    // Zephyr Squad (v1)
+    const results = await zqlSearchAll(`issueKey = "${issueKey}"`)
+    return results.map((r) => normalizeExecution(r.execution, issueKey))
+  }
 }
 
 export async function getTestExecutionsForIssues(
@@ -143,44 +224,64 @@ export async function getTestExecutionsForIssues(
 ): Promise<ZephyrTestStats[]> {
   if (issueKeys.length === 0) return []
 
-  // Batch into groups of 20 to respect rate limits and URL length
-  const batchSize = 20
-  const allStats: ZephyrTestStats[] = []
+  const productType = getProductType()
+  
+  if (productType === 'zephyr-scale') {
+    // Zephyr Scale: fetch each issue individually (no batch ZQL)
+    const allStats: ZephyrTestStats[] = []
+    
+    for (const issueKey of issueKeys) {
+      try {
+        const executions = await getScaleExecutionsForIssue(issueKey)
+        const normalized = executions.map((e) => normalizeScaleExecution(e, issueKey))
+        allStats.push(buildTestStats(issueKey, normalized))
+      } catch {
+        // On error, create stats with 0 executions
+        allStats.push(buildTestStats(issueKey, []))
+      }
+    }
+    
+    return allStats
+  } else {
+    // Zephyr Squad (v1): batch using ZQL
+    const batchSize = 20
+    const allStats: ZephyrTestStats[] = []
 
-  for (let i = 0; i < issueKeys.length; i += batchSize) {
-    const batch = issueKeys.slice(i, i + batchSize)
-    const inList = batch.map((k) => `"${k}"`).join(', ')
-    const zql = `issueKey IN (${inList})`
+    for (let i = 0; i < issueKeys.length; i += batchSize) {
+      const batch = issueKeys.slice(i, i + batchSize)
+      const inList = batch.map((k) => `"${k}"`).join(', ')
+      const zql = `issueKey IN (${inList})`
 
-    let results: ZFJSearchResult[] = []
-    try {
-      results = await zqlSearchAll(zql)
-    } catch {
-      // Fallback: fetch individually
-      const settled = await Promise.allSettled(batch.map((k) => zqlSearch(`issueKey = "${k}"`)))
-      for (const r of settled) {
-        if (r.status === 'fulfilled') results.push(...r.value)
+      let results: ZFJSearchResult[] = []
+      try {
+        results = await zqlSearchAll(zql)
+      } catch {
+        // Fallback: fetch individually
+        const settled = await Promise.allSettled(batch.map((k) => zqlSearch(`issueKey = "${k}"`)))
+        for (const r of settled) {
+          if (r.status === 'fulfilled') results.push(...r.value)
+        }
+      }
+
+      // Group results by issueKey
+      const byIssue = new Map<string, ZFJExecution[]>()
+      for (const { execution } of results) {
+        const key = execution.issueKey ?? ''
+        const list = byIssue.get(key) ?? []
+        list.push(execution)
+        byIssue.set(key, list)
+      }
+
+      // Build stats for each issue in the batch (including those with 0 executions)
+      for (const issueKey of batch) {
+        const execs = byIssue.get(issueKey) ?? []
+        const normalized = execs.map((e) => normalizeExecution(e, issueKey))
+        allStats.push(buildTestStats(issueKey, normalized))
       }
     }
 
-    // Group results by issueKey
-    const byIssue = new Map<string, ZFJExecution[]>()
-    for (const { execution } of results) {
-      const key = execution.issueKey ?? ''
-      const list = byIssue.get(key) ?? []
-      list.push(execution)
-      byIssue.set(key, list)
-    }
-
-    // Build stats for each issue in the batch (including those with 0 executions)
-    for (const issueKey of batch) {
-      const execs = byIssue.get(issueKey) ?? []
-      const normalized = execs.map((e) => normalizeExecution(e, issueKey))
-      allStats.push(buildTestStats(issueKey, normalized))
-    }
+    return allStats
   }
-
-  return allStats
 }
 
 export function buildTestStats(
@@ -213,10 +314,19 @@ export function buildTestStats(
 }
 
 export async function getTestCycles(projectId: number | string): Promise<ZephyrTestCycle[]> {
+  const productType = getProductType()
+  
+  if (productType === 'zephyr-scale') {
+    // Zephyr Scale doesn't use the same cycle endpoint
+    // For now, return empty array
+    return []
+  }
+  
+  // Zephyr Squad (v1)
   const client = getZephyrClient()
   // Zephyr for Jira Cloud cycles endpoint requires numeric projectId and versionId
   // versionId=-1 means "Unscheduled" — catches all cycles across versions
-  const res = await client.get<Record<string, ZFJCycleEntry>>(`${BASE}/cycles`, {
+  const res = await client.get<Record<string, ZFJCycleEntry>>(`${BASE_V1}/cycles`, {
     params: { projectId, versionId: -1 },
   })
 
@@ -234,14 +344,21 @@ export async function getTestCycles(projectId: number | string): Promise<ZephyrT
     }))
 }
 
-/**
- * Lightweight ping — fetches 1 execution (any) to verify JWT credentials.
- * Uses executionStatus IS NOT EMPTY which is always valid ZQL.
- */
-export async function pingZephyr(_projectKey: string): Promise<{ executions: number }> {
-  // TODO: Replace CTXTECH-1 with a real issue key from your Jira instance
-  const results = await zqlSearch('issueKey = "CTXTECH-1"', 1, 0)
-  return { executions: results.length }
+export async function pingZephyr(projectKey: string): Promise<{ executions: number }> {
+  const productType = getProductType()
+  
+  if (productType === 'zephyr-scale') {
+    // For Zephyr Scale, try to get executions for any issue
+    const client = getZephyrClient()
+    const res = await client.get<ZephyrScaleResponse>(BASE_V2, {
+      params: { maxResults: 1 },
+    })
+    return { executions: res.data?.values?.length ?? 0 }
+  } else {
+    // For Zephyr Squad, use ZQL search
+    const results = await zqlSearch(`projectKey = "${projectKey}"`, 1, 0)
+    return { executions: results.length }
+  }
 }
 
 // Unused but kept for type compatibility

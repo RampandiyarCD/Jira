@@ -104,16 +104,32 @@ export function getZephyrClient(): AxiosInstance {
     withCredentials: false,
   })
 
-  // Async request interceptor — generates a fresh JWT per request
+  // Async request interceptor — generates authentication based on product type
   _client.interceptors.request.use(async (config) => {
-    const { zephyrAccessKey, zephyrSecretKey, zephyrAccountId, zephyrBaseUrl } =
-      useSettingsStore.getState()
+    const { 
+      zephyrAccessKey, 
+      zephyrSecretKey, 
+      zephyrAccountId, 
+      zephyrBaseUrl,
+      zephyrProductType 
+    } = useSettingsStore.getState()
 
     const base = (zephyrBaseUrl || 'https://prod-api.zephyr4jiracloud.com/connect').replace(/\/$/, '')
     config.headers['X-Zephyr-Base-URL'] = base
     config.headers['zapiAccessKey'] = zephyrAccessKey
 
-    if (zephyrAccessKey && zephyrSecretKey) {
+    if (!zephyrAccessKey || !zephyrSecretKey) {
+      return config
+    }
+
+    // Zephyr Scale (v2 API) uses Bearer token authentication
+    if (zephyrProductType === 'zephyr-scale') {
+      config.headers['Authorization'] = `Bearer ${zephyrAccessKey}`
+      return config
+    }
+
+    // Zephyr Squad / Zephyr for Jira Cloud (v1 API) uses JWT authentication
+    if (zephyrProductType === 'zephyr-squad') {
       const method = config.method?.toUpperCase() ?? 'GET'
       // QSH uses the path relative to the API base (after /connect), e.g. /public/rest/api/1.0/zql/search
       const relativePath = config.url ?? '/'

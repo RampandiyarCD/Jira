@@ -59,8 +59,7 @@ export function getJiraClient(): AxiosInstance {
         // Suppress toast for endpoints that have their own fallback logic
         const isSilent =
           url.includes('/rest/agile/') ||
-          url.includes('/rest/api/3/search') ||
-          url.includes('/rest/api/2/search')
+          url.includes('/rest/api/3/search')
         if (!isSilent) {
           _onError?.(message)
         }

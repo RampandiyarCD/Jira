@@ -17,6 +17,7 @@ import {
   GitBranch,
   RefreshCw,
   BarChart3,
+  FileText,
 } from 'lucide-react'
 import { useSettingsStore } from '@/store/settingsStore'
 import { useBoardAllIssues } from '@/hooks/useJira'
@@ -25,7 +26,10 @@ import { calcSprintMetrics } from '@/analytics/sprintAnalytics'
 import { deriveEpicsFromIssues, healthScoreColor } from '@/lib/utils'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { RiskBadge } from '@/components/StatusBadge'
+import { TicketTestReport } from '@/components/TicketTestReport'
+import { useTicketZephyrCheck } from '@/hooks/useTicketZephyrCheck'
 import type { JiraIssue } from '@/models'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -54,6 +58,9 @@ function daysOpen(issue: JiraIssue): number {
 // ─── Issue Drawer ─────────────────────────────────────────────────────────────
 
 function IssueDrawer({ issue, onClose }: { issue: JiraIssue | null; onClose: () => void }) {
+  const [showTestReport, setShowTestReport] = useState(false)
+  const { hasZephyr, isChecking } = useTicketZephyrCheck(issue)
+
   // Lock body scroll when drawer is open
   useEffect(() => {
     if (!issue) return
@@ -129,6 +136,20 @@ function IssueDrawer({ issue, onClose }: { issue: JiraIssue | null; onClose: () 
               {isDone && <CheckCircle2 className="h-4 w-4 text-green-500" />}
             </div>
             <p className="text-sm font-medium text-gray-800 mt-1 leading-snug">{issue.summary}</p>
+            {hasZephyr && (
+              <div className="mt-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowTestReport(true)}
+                  className="gap-2"
+                  disabled={isChecking}
+                >
+                  <FileText className="h-4 w-4" />
+                  Generate Test Report
+                </Button>
+              </div>
+            )}
           </div>
           <button onClick={onClose} className="shrink-0 text-gray-400 hover:text-gray-700 transition-colors mt-0.5">
             <X className="h-5 w-5" />
@@ -286,6 +307,14 @@ function IssueDrawer({ issue, onClose }: { issue: JiraIssue | null; onClose: () 
           )}
         </div>
       </div>
+      
+      {/* Test Report Modal */}
+      {showTestReport && (
+        <TicketTestReport
+          issue={issue}
+          onClose={() => setShowTestReport(false)}
+        />
+      )}
     </>
   )
 }
